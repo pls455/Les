@@ -65,11 +65,17 @@ jobs:
           $port = 17863
           $log = Join-Path (Get-Location) "output/assetripper.log"
           $args = @("--headless", "--port", "$port", "--logPath", $log)
-          $proc = Start-Process -FilePath $exe.FullName -ArgumentList $args -PassThru -WindowStyle Hidden
+          $proc = Start-Process -FilePath $exe.FullName -ArgumentList $args -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path (Get-Location) "output/assetripper-stdout.log") -RedirectStandardError (Join-Path (Get-Location) "output/assetripper-stderr.log")
           try {
             $ready = $false
             for ($i = 0; $i -lt 90; $i++) {
-              if ($proc.HasExited) { throw "AssetRipper exited during startup. Check its log." }
+              if ($proc.HasExited) {
+                Write-Host "AssetRipper exit code: $($proc.ExitCode)"
+                foreach ($p in @("output/assetripper-stdout.log","output/assetripper-stderr.log",$log)) {
+                  if (Test-Path $p) { Write-Host "---- $p ----"; Get-Content $p -Tail 200 }
+                }
+                throw "AssetRipper exited during startup."
+              }
               try {
                 $null = Invoke-WebRequest "http://127.0.0.1:$port/" -TimeoutSec 3
                 $ready = $true
