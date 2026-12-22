@@ -1,0 +1,165 @@
+name: Scan Unity APK for Bundles and Map Data
+
+on:
+  push:
+    paths:
+      - '.github/workflows/scan-game-assets.yml'
+  workflow_dispatch:
+    inputs:
+      drive_file_id:
+        description: Google Drive file ID for the APK
+        required: true
+        default: '1zLuq6xmDO5K7eopsB42A3Qfv74nTbGOy'
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Download APK
+        shell: pwsh
+        env:
+          DRIVE_FILE_ID: ${{ inputs.drive_file_id || '1zLuq6xmDO5K7eopsB42A3Qfv74nTbGOy' }}
+        run: |
+          python -m pip install --upgrade gdown
+          gdown "https://drive.google.com/uc?id=$env:DRIVE_FILE_ID" -O game.apk --no-cookies
+          if (!(Test-Path game.apk) -or (Get-Item game.apk).Length -lt 1000000) {
+            throw "APK download failed or file is too small."
+          }
+          New-Item -ItemType Directory -Force output | Out-Null
+
+      - name: Inventory APK and extract likely Unity bundles
+        shell: pwsh
+        run: |
+          @'
+          import csv, io, json, zipfile
+          from pathlib import Path
+          from collections import Counter
+
+          apk_path = Path("game.apk")
+          outer = zipfile.ZipFile(apk_path)
+          apk_names = outer.namelist()
+          nested = next((n for n in apk_names if n.lower().endswith(".apk")), None)
+          if nested:
+              print("Nested APK:", nested)
+              package = zipfile.ZipFile(io.BytesIO(outer.read(nested)))
+          else:
+              print("No nested APK; scanning downloaded package.")
+              package = outer
+
+          names = package.namelist()
+          root = Path("output/Candidates")
+          root.mkdir(parents=True, exist_ok=True)
+          exts = {".assets", ".ress", ".resource", ".bundle", ".assetbundle", ".unity3d",
+                  ".manifest", ".json", ".txt", ".bytes", ".dat", ".obb"}
+          magic_prefixes = (b"UnityFS", b"UnityRaw", b"UnityWeb")
+          candidates = []
+          rows = []
+          total_candidate_bytes = 0
+          max_extract_bytes = 600 * 1024 * 1024
+
+          for info in package.infolist():
+              if info.is_dir():
+                  continue
+              name = info.filename
+              low = name.lower()
+              suffix = Path(low).suffix
+              relevant_name = any(k in low for k in ("map", "bundle", "sharedassets", "level", "scene", "catalog", "manifest", "globalgamemanagers", "streamingassets"))
+              in_unity_data = "assets/bin/data/" in low or "streamingassets/" in low
+              magic = b""
+              try:
+                  with package.open(info) as src:
+                      magic = src.read(32)
+              except Exception:
+                  pass
+              unity_magic = magic.startswith(magic_prefixes)
+              extension_match = suffix in exts
+              selected = extension_match or unity_magic or (relevant_name and in_unity_data)
+              kind = "unityfs-magic" if unity_magic else ("unity-data" if in_unity_data else ("name-match" if relevant_name else "extension"))
+              rows.append((name, info.file_size, suffix or "<none>", kind if selected else "other", "yes" if selected else "no"))
+              if not selected:
+                  continue
+
+              if total_candidate_bytes + info.file_size > max_extract_bytes:
+                  candidates.append({"path": name, "size": info.file_size, "kind": kind, "extracted": False, "reason": "600MiB extraction cap"})
+                  continue
+
+              target = (root / name).resolve()
+              if root.resolve() not in target.parents:
+                  continue
+              target.parent.mkdir(parents=True, exist_ok=True)
+              with package.open(info) as src, open(target, "wb") as dst:
+                  while True:
+                      chunk = src.read(1024 * 1024)
+                      if not chunk:
+                          break
+                      dst.write(chunk)
+              total_candidate_bytes += info.file_size
+              candidates.append({"path": name, "size": info.file_size, "kind": kind, "extracted": True})
+
+          with open("output/APK_FILE_INVENTORY.csv", "w", newline="", encoding="utf-8") as f:
+              w = csv.writer(f)
+              w.writerow(["path", "bytes", "extension", "classification", "selected"])
+              w.writerows(rows)
+
+          ext_counts = Counter(row[2] for row in rows)
+          selected = [x for x in candidates if x["extracted"]]
+          report = {
+              "apk_bytes": apk_path.stat().st_size,
+              "nested_apk": nested,
+              "inner_package_files": len(rows),
+              "candidate_files": len(candidates),
+              "extracted_candidate_files": len(selected),
+              "extracted_candidate_bytes": total_candidate_bytes,
+              "unityfs_magic_hits": sum(1 for x in candidates if x["kind"] == "unityfs-magic"),
+              "extension_counts": dict(ext_counts.most_common()),
+              "candidates": candidates
+          }
+          Path("output/APK_ASSET_SCAN.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+
+          md = [
+              "# APK Asset Scan",
+              "",
+              f"- APK bytes: {report['apk_bytes']:,}",
+              f"- Files inside APK: {report['inner_package_files']:,}",
+              f"- Candidate files: {report['candidate_files']:,}",
+              f"- Extracted candidates: {report['extracted_candidate_files']:,}",
+              f"- Extracted bytes: {report['extracted_candidate_bytes']:,}",
+              f"- UnityFS magic hits: {report['unityfs_magic_hits']:,}",
+              "",
+              "## Candidate files",
+              "",
+              "| Path | Bytes | Kind | Extracted |",
+              "|---|---:|---|---|"
+          ]
+          for x in candidates:
+              md.append(f"| `{x['path']}` | {x['size']:,} | {x['kind']} | {'yes' if x['extracted'] else 'no'} |")
+          md += ["", "The scan preserves likely Unity asset databases, bundles, streaming data, map files and relevant manifests for follow-up inspection."]
+          Path("output/APK_ASSET_SCAN.md").write_text("\n".join(md), encoding="utf-8")
+
+          print(json.dumps({k:v for k,v in report.items() if k != "candidates"}, indent=2))
+          print("Top candidates:")
+          for x in sorted(candidates, key=lambda x:x["size"], reverse=True)[:80]:
+              print(x)
+          '@ | Set-Content scan_apk_assets.py
+          python scan_apk_assets.py
+
+      - name: Upload APK asset scan
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Les-APK-Asset-Scan
+          path: output/
+          if-no-files-found: warn
+          retention-days: 30
