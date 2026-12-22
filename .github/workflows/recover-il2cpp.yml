@@ -51,27 +51,42 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force input, tools, output | Out-Null
           @'
-          import zipfile, shutil
+          import zipfile, shutil, io
           from pathlib import Path
 
-          apk = zipfile.ZipFile("game.apk")
+          outer = zipfile.ZipFile("game.apk")
+          outer_names = outer.namelist()
+          apk_name = next((n for n in outer_names if n.lower().endswith(".apk")), None)
+
+          if apk_name:
+              print("Nested APK found:", apk_name)
+              apk_bytes = outer.read(apk_name)
+              apk = zipfile.ZipFile(io.BytesIO(apk_bytes))
+          else:
+              print("No nested APK; treating downloaded file as the APK.")
+              apk = outer
+
           names = apk.namelist()
           arch = "${{ inputs.architecture }}"
           lib = next((n for n in names if n.endswith(f"/{arch}/libil2cpp.so") or n == f"lib/{arch}/libil2cpp.so"), None)
           if lib is None:
               lib = next((n for n in names if n.endswith("/libil2cpp.so")), None)
           metadata = next((n for n in names if n.endswith("assets/bin/Data/Managed/Metadata/global-metadata.dat") or n.endswith("/global-metadata.dat")), None)
+
           print("IL2CPP library candidate:", lib)
           print("Metadata candidate:", metadata)
           if lib is None or metadata is None:
-              print("APK entries (first 120):")
-              print("\\n".join(names[:120]))
-              raise SystemExit("Could not locate libil2cpp.so and global-metadata.dat in the downloaded archive.")
+              print("APK entries (first 160):")
+              print("\\n".join(names[:160]))
+              raise SystemExit("Could not locate libil2cpp.so and global-metadata.dat inside the APK.")
+
           Path("input").mkdir(exist_ok=True)
           apk.extract(lib, "input/extracted")
           apk.extract(metadata, "input/extracted")
           shutil.copy2(Path("input/extracted") / lib, "input/libil2cpp.so")
           shutil.copy2(Path("input/extracted") / metadata, "input/global-metadata.dat")
+          print("Extracted:", Path("input/libil2cpp.so").stat().st_size, "bytes")
+          print("Metadata:", Path("input/global-metadata.dat").stat().st_size, "bytes")
           '@ | Set-Content extract_il2cpp.py
           python extract_il2cpp.py
           if (!(Test-Path input/libil2cpp.so) -or !(Test-Path input/global-metadata.dat)) {
