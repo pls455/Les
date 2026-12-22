@@ -6,13 +6,14 @@ Repository for the **Les** Android game.
 
 The supplied file is `LAC_2.0.1.apk` (about 94.6 MiB). Inspection shows this is a built Android APK containing Unity runtime files and IL2CPP native libraries (`libil2cpp.so`, `libunity.so`) plus compiled DEX files.
 
-## Important: source recovery status
+## Verified recovery status (2026-12-22)
 
-An APK is a compiled application, not the original Unity project. It does not contain the complete editable Unity source project (`Assets/`, `Packages/`, `ProjectSettings/`, original C# source, scenes and editor configuration) in its original form. The IL2CPP build can expose some packaged assets and metadata, but it cannot be reliably reconstructed into the original project or full source code.
+A recovery run exported a Unity project folder, project settings, package manifest, one scene, and 426 C# script files. Cpp2IL and Rodroid also produced separate decompiled C# representations. Rodroid reports 5,747 recovered method bodies and 6 fallback stubs.
 
-## Next step
+This is substantial recovery progress, but it is not the original Unity source project and is not yet confirmed to compile or run. Only `BeforeMenu.unity` was recovered as a scene asset, while the exported build settings reference 11 scenes. Unity Editor import, compile validation, missing-scene recovery and runtime testing remain outstanding.
 
-To make this repository a genuinely editable game project, add the original Unity project folder or a source export. If only the APK is available, the repository can instead hold a clearly labelled APK archive and any safely extracted assets, with the limitations documented.
+See [the detailed recovery audit](recovery/RECOVERY_AUDIT.md) and the [successful GitHub Actions artifact](https://github.com/pls455/Les/actions/runs/51137731377/artifacts/17582460994).
+
 
 ## Repository layout (planned)
 
