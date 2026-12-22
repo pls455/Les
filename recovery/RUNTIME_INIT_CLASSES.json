@@ -1,0 +1,42 @@
+[
+  {
+    "assemblyName": "Assembly-CSharp",
+    "className": "EmissionPulse",
+    "methodName": "ResetStatics"
+  },
+  {
+    "assemblyName": "Assembly-CSharp",
+    "className": "CheckpointMaster",
+    "methodName": "ResetStatics"
+  },
+  {
+    "assemblyName": "Assembly-CSharp",
+    "className": "EditorHideRender",
+    "methodName": "ResetStatics"
+  },
+  {
+    "assemblyName": "Assembly-CSharp",
+    "className": "EditorTriggerBoxRunner",
+    "methodName": "ResetStatics"
+  },
+  {
+    "assemblyName": "Assembly-CSharp",
+    "className": "LACEditor",
+    "methodName": "ResetDebugStatics"
+  },
+  {
+    "assemblyName": "Assembly-CSharp",
+    "className": "WaitForEditorLoad",
+    "methodName": "ResetStatics"
+  },
+  {
+    "assemblyName": "Assembly-CSharp",
+    "className": "SharedMaterials",
+    "methodName": "ResetStatics"
+  },
+  {
+    "assemblyName": "Assembly-CSharp",
+    "className": "StreetLightField",
+    "methodName": "ResetOnSceneChange"
+  }
+]
