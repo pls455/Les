@@ -155,6 +155,57 @@ jobs:
           '@ | Set-Content scan_apk_assets.py
           python scan_apk_assets.py
 
+      - name: Download AssetRipper
+        shell: pwsh
+        run: |
+          $release = Invoke-RestMethod "https://api.github.com/repos/AssetRipper/AssetRipper/releases/latest"
+          $asset = $release.assets | Where-Object { $_.name -eq 'AssetRipper_win_x64.zip' } | Select-Object -First 1
+          if (!$asset) { throw "AssetRipper Windows x64 asset was not found." }
+          Invoke-WebRequest $asset.browser_download_url -OutFile assetripper.zip
+          Expand-Archive assetripper.zip tools/assetripper -Force
+
+      - name: Import data.unity3d directly into AssetRipper
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem tools/assetripper -Recurse -File | Where-Object { $_.Name -eq 'AssetRipper.GUI.Free.exe' } | Select-Object -First 1
+          if (!$exe) { throw "AssetRipper executable not found." }
+          $port = 17864
+          $log = Join-Path (Get-Location) "output/assetripper-direct.log"
+          $proc = Start-Process -FilePath $exe.FullName -ArgumentList @("--headless","--port","$port","--log-path",$log) -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path (Get-Location) "output/assetripper-direct-stdout.log") -RedirectStandardError (Join-Path (Get-Location) "output/assetripper-direct-stderr.log")
+          try {
+            $ready = $false
+            for ($i=0; $i -lt 90; $i++) {
+              if ($proc.HasExited) { throw "AssetRipper exited before starting." }
+              try {
+                $null = Invoke-WebRequest "http://127.0.0.1:$port/" -TimeoutSec 3
+                $ready = $true
+                break
+              } catch { Start-Sleep -Seconds 2 }
+            }
+            if (!$ready) { throw "AssetRipper web server did not become ready." }
+            $dataFile = (Resolve-Path output/Candidates/assets/bin/Data/data.unity3d).Path
+            Write-Host "Loading data file directly: $dataFile"
+            $load = Invoke-WebRequest -Method Post -Uri "http://127.0.0.1:$port/LoadFile" -Body @{ Path = $dataFile } -ContentType 'application/x-www-form-urlencoded' -TimeoutSec 7200
+            Write-Host "Direct load status: $($load.StatusCode)"
+            $exportPath = Join-Path (Get-Location) "output/AssetRipperDirect"
+            New-Item -ItemType Directory -Force $exportPath | Out-Null
+            $export = Invoke-WebRequest -Method Post -Uri "http://127.0.0.1:$port/Export/UnityProject" -Body @{ Path = $exportPath; CreateSubfolder = 'false' } -ContentType 'application/x-www-form-urlencoded' -TimeoutSec 7200
+            Write-Host "Direct export status: $($export.StatusCode)"
+          } finally {
+            if ($proc -and !$proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+          }
+          $files = Get-ChildItem output/AssetRipperDirect -Recurse -File -ErrorAction SilentlyContinue
+          $scenes = $files | Where-Object { $_.Extension -eq '.unity' }
+          Write-Host "Direct export file count: $($files.Count)"
+          Write-Host "Direct export scene count: $($scenes.Count)"
+          $files | Group-Object Extension | Sort-Object Count -Descending | Select-Object -First 25 Name, Count | Format-Table
+          $scenes | Select-Object -ExpandProperty FullName
+          if ($files.Count -eq 0) {
+            if (Test-Path $log) { Get-Content $log -Tail 200 }
+            if (Test-Path "output/assetripper-direct-stderr.log") { Get-Content "output/assetripper-direct-stderr.log" -Tail 200 }
+            throw "AssetRipper did not export files from data.unity3d."
+          }
+
       - name: Upload APK asset scan
         if: always()
         uses: actions/upload-artifact@v4
