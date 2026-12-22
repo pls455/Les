@@ -184,10 +184,10 @@ jobs:
           $asset = $release.assets | Where-Object { $_.name -eq 'Cpp2IL-2022.1.0-pre-release.21-Windows.exe' } | Select-Object -First 1
           if (!$asset) { throw "Cpp2IL Windows x64 release asset was not found." }
           Invoke-WebRequest $asset.browser_download_url -OutFile tools/Cpp2IL.exe
-          $gameFolder = (Resolve-Path input/game).Path
+          $gameFolder = (Resolve-Path game.apk).Path
           $out = Join-Path (Get-Location) "output/Cpp2IL"
           New-Item -ItemType Directory -Force $out | Out-Null
-          Write-Host "Running Cpp2IL against extracted Android game folder."
+          Write-Host "Running Cpp2IL directly against the Android APK so it can detect Android paths."
           & tools/Cpp2IL.exe "--game-path=$gameFolder" "--output-as=dll_il_recovery" "--output-to=$out" --verbose 2>&1 | Tee-Object -FilePath output/cpp2il.log
           $code = $LASTEXITCODE
           Write-Host "Cpp2IL exit code: $code"
