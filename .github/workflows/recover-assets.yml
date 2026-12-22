@@ -80,11 +80,10 @@ jobs:
       - name: Download AssetRipper
         shell: pwsh
         run: |
-          $release = Invoke-RestMethod "https://api.github.com/repos/AssetRipper/AssetRipper/releases/latest"
-          $asset = $release.assets | Where-Object { $_.name -eq 'AssetRipper_win_x64.zip' } | Select-Object -First 1
-          if (!$asset) { throw "Could not find AssetRipper Windows x64 release asset." }
-          Write-Host "Using AssetRipper release $($release.tag_name)"
-          Invoke-WebRequest $asset.browser_download_url -OutFile tools/assetripper.zip
+          $url = 'https://github.com/AssetRipper/AssetRipper/releases/latest/download/AssetRipper_win_x64.zip'
+          Write-Host "Downloading AssetRipper through the official latest-release redirect."
+          Invoke-WebRequest -Uri $url -OutFile tools/assetripper.zip
+          if (!(Test-Path tools/assetripper.zip) -or (Get-Item tools/assetripper.zip).Length -lt 1000000) { throw 'AssetRipper archive download failed or is unexpectedly small.' }
           Expand-Archive tools/assetripper.zip tools/assetripper -Force
           Get-ChildItem tools/assetripper -Recurse -File | Select-Object -First 30 FullName
 
