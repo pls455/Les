@@ -157,6 +157,87 @@ jobs:
           $scenes | Select-Object -ExpandProperty FullName
           if (Test-Path $log) { Get-Content $log -Tail 160 }
 
+      - name: Analyze recovered OBB scenes and asset references
+        if: always()
+        shell: pwsh
+        run: |
+          @'
+          import hashlib, json, re
+          from collections import defaultdict
+          from pathlib import Path
+
+          root = Path('output/AssetRipperOBB')
+          report_dir = Path('output')
+          scene_files = sorted(root.rglob('*.unity')) if root.exists() else []
+          meta_guid_to_path = {}
+          for meta in root.rglob('*.meta'):
+              try:
+                  text = meta.read_text(encoding='utf-8', errors='ignore')
+              except OSError:
+                  continue
+              match = re.search(r'(?m)^guid:\\s*([0-9a-fA-F]{32})\\s*        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Les-OBB-Assets-Recovery
+          path: |
+            input/com.MA.LAC-2.0.1-65.obb
+            output/
+          if-no-files-found: warn
+          retention-days: 30
+          compression-level: 0
+, text)
+              if match:
+                  meta_guid_to_path[match.group(1).lower()] = str(meta)[:-5]
+
+          scenes = []
+          by_name = defaultdict(list)
+          for path in scene_files:
+              raw = path.read_bytes()
+              content = raw.decode('utf-8', errors='ignore')
+              names = re.findall(r'(?m)^  m_Name:\\s*(.*)        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Les-OBB-Assets-Recovery
+          path: |
+            input/com.MA.LAC-2.0.1-65.obb
+            output/
+          if-no-files-found: warn
+          retention-days: 30
+          compression-level: 0
+, content)
+              guids = [x.lower() for x in re.findall(r'(?m)^\\s*guid:\\s*([0-9a-fA-F]{32})\\s*        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Les-OBB-Assets-Recovery
+          path: |
+            input/com.MA.LAC-2.0.1-65.obb
+            output/
+          if-no-files-found: warn
+          retention-days: 30
+          compression-level: 0
+, content)]
+              unresolved = sorted(set(g for g in guids if g not in meta_guid_to_path))
+              item = {'name': path.name, 'path': str(path), 'bytes': len(raw), 'sha256': hashlib.sha256(raw).hexdigest(), 'object_name_count': len(names), 'object_name_samples': names[:80], 'guid_reference_count': len(guids), 'unique_guid_count': len(set(guids)), 'unresolved_guid_count': len(unresolved), 'unresolved_guid_samples': unresolved[:40]}
+              scenes.append(item)
+              by_name[path.name].append(item)
+
+          duplicate_groups = []
+          for name, entries in sorted(by_name.items()):
+              duplicate_groups.append({'name': name, 'copies': len(entries), 'identical_content': len({e['sha256'] for e in entries}) == 1, 'paths': [e['path'] for e in entries]})
+          report = {'scene_file_count': len(scene_files), 'unique_scene_name_count': len(by_name), 'meta_guid_count': len(meta_guid_to_path), 'scene_duplicate_groups': duplicate_groups, 'scenes': scenes}
+          (report_dir / 'OBB_SCENE_ANALYSIS.json').write_text(json.dumps(report, indent=2), encoding='utf-8')
+          md = ['# OBB scene analysis', '', f'- Scene files: **{len(scene_files)}**', f'- Unique scene names: **{len(by_name)}**', f'- Exported asset metadata GUIDs indexed: **{len(meta_guid_to_path)}**', '', '| Scene | Copies | Identical bytes | Size(s) | Object names | GUID refs | Unresolved GUIDs |', '|---|---:|---|---:|---:|---:|---:|']
+          for name, entries in sorted(by_name.items()):
+              sizes = ', '.join(str(e['bytes']) for e in entries)
+              md.append(f"| {name} | {len(entries)} | {len({e['sha256'] for e in entries}) == 1} | {sizes} | {entries[0]['object_name_count']} | {entries[0]['guid_reference_count']} | {entries[0]['unresolved_guid_count']} |")
+          for item in scenes:
+              md += ['', f"## {item['path']}", '', f"- SHA-256: {item['sha256']}", f"- Object name samples: {', '.join(item['object_name_samples'][:40]) or '(none found)'}", f"- Unresolved GUID samples: {', '.join(item['unresolved_guid_samples']) or '(none)'}"]
+          (report_dir / 'OBB_SCENE_ANALYSIS.md').write_text('\\n'.join(md) + '\\n', encoding='utf-8')
+          print(f"OBB scene analysis: {len(scene_files)} files, {len(by_name)} unique names, {len(meta_guid_to_path)} indexed metadata GUIDs")
+          for name, entries in sorted(by_name.items()):
+              print(f"{name}: copies={len(entries)}, identical={len({e['sha256'] for e in entries}) == 1}, bytes={[e['bytes'] for e in entries]}")
+          '@ | Set-Content analyze_obb_scenes.py
+          python analyze_obb_scenes.py
       - name: Upload OBB and recovered assets
         if: always()
         uses: actions/upload-artifact@v4
