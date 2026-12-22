@@ -176,6 +176,28 @@ jobs:
             Get-Content $file.FullName -TotalCount 100
           }
 
+      - name: Decompile IL2CPP method bodies with Cpp2IL
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $release = Invoke-RestMethod "https://api.github.com/repos/SamboyCoding/Cpp2IL/releases/289143069"
+          $asset = $release.assets | Where-Object { $_.name -eq 'Cpp2IL-2022.1.0-pre-release.21-Windows.exe' } | Select-Object -First 1
+          if (!$asset) { throw "Cpp2IL Windows x64 release asset was not found." }
+          Invoke-WebRequest $asset.browser_download_url -OutFile tools/Cpp2IL.exe
+          $gameFolder = (Resolve-Path input/game).Path
+          $out = Join-Path (Get-Location) "output/Cpp2IL"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          Write-Host "Running Cpp2IL against extracted Android game folder."
+          & tools/Cpp2IL.exe "--game-path=$gameFolder" "--output-as=dll_il_recovery" "--output-to=$out" --verbose 2>&1 | Tee-Object -FilePath output/cpp2il.log
+          $code = $LASTEXITCODE
+          Write-Host "Cpp2IL exit code: $code"
+          $recovered = Get-ChildItem $out -Recurse -File -ErrorAction SilentlyContinue
+          Write-Host "Cpp2IL output file count: $($recovered.Count)"
+          $recovered | Select-Object -First 150 FullName, Length | Format-Table -AutoSize
+          if ($code -ne 0 -or $recovered.Count -eq 0) {
+            Write-Warning "Cpp2IL did not produce a complete recovery. Logs are included for diagnosis."
+          }
+
       - name: Upload recovered Unity assets
         if: always()
         uses: actions/upload-artifact@v4
