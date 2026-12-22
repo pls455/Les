@@ -273,7 +273,7 @@ jobs:
           $out = Join-Path (Get-Location) "output/Rodroid"
           New-Item -ItemType Directory -Force $out | Out-Null
           Write-Host "Running Rodroid v8.5 on ARM64 / metadata v39, filtering Assembly-CSharp."
-          & tools/rodroid/target/release/il2cpp_dumper.exe $binary $metadata $out --cs --pseudo-include-assembly Assembly-CSharp --no-pseudo-prompt 2>&1 | Tee-Object -FilePath output/rodroid.log
+          & tools/rodroid/target/release/il2cpp_dumper.exe $binary $metadata $out --cs --method-body-mode=csharp --pseudo-include-assembly Assembly-CSharp --no-pseudo-prompt 2>&1 | Tee-Object -FilePath output/rodroid.log
           $code = $LASTEXITCODE
           $dump = Get-ChildItem $out -Recurse -Filter dump.cs -File -ErrorAction SilentlyContinue | Select-Object -First 1
           $split = Get-ChildItem $out -Recurse -Filter *.cs -File -ErrorAction SilentlyContinue
