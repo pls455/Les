@@ -259,7 +259,13 @@ jobs:
         shell: pwsh
         run: |
           dotnet tool install ilspycmd --tool-path tools/ilspy --version 11.3.0.10298
-          & tools/ilspy/ilspycmd.exe --version
+          $ilspyExe = Get-ChildItem tools/ilspy -Recurse -File | Where-Object { $_.Name -in @('ilspycmd.exe','ilspycmd') } | Select-Object -First 1
+          if (!$ilspyExe) {
+            Get-ChildItem tools/ilspy -Recurse -Force | Select-Object FullName
+            throw "ILSpy command shim was not found after installation."
+          }
+          Write-Host "ILSpy executable: $($ilspyExe.FullName)"
+          & $ilspyExe.FullName --version
 
       - name: Export readable C# source project
         continue-on-error: true
@@ -269,7 +275,9 @@ jobs:
           $references = (Resolve-Path output/Cpp2IL).Path
           $destination = Join-Path (Get-Location) "output/Decompiled/Assembly-CSharp"
           New-Item -ItemType Directory -Force $destination | Out-Null
-          & tools/ilspy/ilspycmd.exe --project --nested-directories --ignore-decompilation-errors --referencepath $references --outputdir $destination $assembly 2>&1 | Tee-Object -FilePath output/ilspy.log
+          $ilspyExe = Get-ChildItem tools/ilspy -Recurse -File | Where-Object { $_.Name -in @('ilspycmd.exe','ilspycmd') } | Select-Object -First 1
+          if (!$ilspyExe) { throw "ILSpy command shim was not found." }
+          & $ilspyExe.FullName --project --nested-directories --ignore-decompilation-errors --referencepath $references --outputdir $destination $assembly 2>&1 | Tee-Object -FilePath output/ilspy.log
           $ilspyCode = $LASTEXITCODE
           $sources = Get-ChildItem $destination -Recurse -Filter *.cs -File -ErrorAction SilentlyContinue
           $projectFile = Get-ChildItem $destination -Filter *.csproj -File -ErrorAction SilentlyContinue
