@@ -1,0 +1,120 @@
+name: Recover Unity Assets from APK
+
+on:
+  push:
+    paths:
+      - '.github/workflows/recover-assets.yml'
+  workflow_dispatch:
+    inputs:
+      drive_file_id:
+        description: Google Drive file ID for the APK
+        required: true
+        default: '1zLuq6xmDO5K7eopsB42A3Qfv74nTbGOy'
+
+permissions:
+  contents: read
+
+jobs:
+  recover-assets:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Download APK
+        shell: pwsh
+        env:
+          DRIVE_FILE_ID: ${{ inputs.drive_file_id || '1zLuq6xmDO5K7eopsB42A3Qfv74nTbGOy' }}
+        run: |
+          python -m pip install --upgrade gdown
+          gdown "https://drive.google.com/uc?id=$env:DRIVE_FILE_ID" -O game.apk --no-cookies
+          if (!(Test-Path game.apk) -or (Get-Item game.apk).Length -lt 1000000) {
+            throw "APK download failed or file is too small."
+          }
+          Get-FileHash game.apk -Algorithm SHA256 | Format-List
+          New-Item -ItemType Directory -Force output, tools | Out-Null
+
+      - name: Download AssetRipper
+        shell: pwsh
+        run: |
+          $release = Invoke-RestMethod "https://api.github.com/repos/AssetRipper/AssetRipper/releases/latest"
+          $asset = $release.assets | Where-Object { $_.name -eq 'AssetRipper_win_x64.zip' } | Select-Object -First 1
+          if (!$asset) { throw "Could not find AssetRipper Windows x64 release asset." }
+          Write-Host "Using AssetRipper release $($release.tag_name)"
+          Invoke-WebRequest $asset.browser_download_url -OutFile tools/assetripper.zip
+          Expand-Archive tools/assetripper.zip tools/assetripper -Force
+          Get-ChildItem tools/assetripper -Recurse -File | Select-Object -First 30 FullName
+
+      - name: Run AssetRipper headless import and export
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem tools/assetripper -Recurse -File |
+            Where-Object { $_.Name -match '^AssetRipper.*\.exe$' } |
+            Select-Object -First 1
+          if (!$exe) {
+            Get-ChildItem tools/assetripper -Recurse -File | Select-Object FullName
+            throw "AssetRipper executable was not found."
+          }
+
+          $port = 17863
+          $log = Join-Path (Get-Location) "output/assetripper.log"
+          $args = @("--headless", "--port", "$port", "--logPath", $log)
+          $proc = Start-Process -FilePath $exe.FullName -ArgumentList $args -PassThru -WindowStyle Hidden
+          try {
+            $ready = $false
+            for ($i = 0; $i -lt 90; $i++) {
+              if ($proc.HasExited) { throw "AssetRipper exited during startup. Check its log." }
+              try {
+                $null = Invoke-WebRequest "http://127.0.0.1:$port/" -TimeoutSec 3
+                $ready = $true
+                break
+              } catch { Start-Sleep -Seconds 2 }
+            }
+            if (!$ready) { throw "AssetRipper web server did not become ready." }
+
+            $apk = (Resolve-Path game.apk).Path
+            Write-Host "Loading APK: $apk"
+            $load = Invoke-WebRequest -Method Post -Uri "http://127.0.0.1:$port/LoadFile" -Body @{ Path = $apk } -ContentType 'application/x-www-form-urlencoded' -TimeoutSec 7200
+            Write-Host "Load response status: $($load.StatusCode)"
+
+            $exportPath = Join-Path (Get-Location) "output/UnityProject"
+            New-Item -ItemType Directory -Force $exportPath | Out-Null
+            Write-Host "Exporting Unity project to $exportPath"
+            $export = Invoke-WebRequest -Method Post -Uri "http://127.0.0.1:$port/Export/UnityProject" -Body @{ Path = $exportPath; CreateSubfolder = 'false' } -ContentType 'application/x-www-form-urlencoded' -TimeoutSec 7200
+            Write-Host "Export response status: $($export.StatusCode)"
+          }
+          finally {
+            if ($proc -and !$proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+          }
+
+          $files = Get-ChildItem output/UnityProject -Recurse -File -ErrorAction SilentlyContinue
+          Write-Host "Exported file count: $($files.Count)"
+          if ($files.Count -eq 0) {
+            Write-Host "No Unity project files found. Showing AssetRipper log:"
+            if (Test-Path $log) { Get-Content $log -Tail 200 }
+            throw "AssetRipper did not produce an exported Unity project."
+          }
+          $files | Group-Object Extension | Sort-Object Count -Descending | Select-Object -First 30 Name, Count | Format-Table
+          @"
+          # Asset recovery result
+          - Tool: AssetRipper
+          - APK: game.apk
+          - Exported files: $($files.Count)
+          - Output: UnityProject/
+          - Note: Asset extraction does not restore original source scripts or guarantee a directly playable project.
+          "@ | Set-Content output/ASSET_RECOVERY_REPORT.md
+
+      - name: Upload recovered Unity assets
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Les-Unity-Assets-Recovery
+          path: output/
+          if-no-files-found: warn
+          retention-days: 30
