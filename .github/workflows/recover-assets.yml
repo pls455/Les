@@ -176,49 +176,76 @@ jobs:
             Get-Content $file.FullName -TotalCount 100
           }
 
-      - name: Decompile IL2CPP method bodies with Cpp2IL
+      - name: Extract IL2CPP inputs and decompile method bodies with Cpp2IL
         continue-on-error: true
         shell: pwsh
+        env:
+          APK_ARCH: arm64-v8a
         run: |
+          @'
+          import zipfile, io, shutil
+          from pathlib import Path
+
+          outer = zipfile.ZipFile("game.apk")
+          names = outer.namelist()
+          nested = next((n for n in names if n.lower().endswith(".apk")), None)
+          if nested:
+              print("Nested APK found:", nested)
+              apk = zipfile.ZipFile(io.BytesIO(outer.read(nested)))
+          else:
+              print("No nested APK; using downloaded APK.")
+              apk = outer
+
+          names = apk.namelist()
+          arch = "arm64-v8a"
+          binary = next((n for n in names if n.endswith(f"lib/{arch}/libil2cpp.so")), None)
+          if binary is None:
+              for candidate in ("arm64-v8a", "armeabi-v7a", "x86_64", "x86"):
+                  binary = next((n for n in names if n.endswith(f"lib/{candidate}/libil2cpp.so")), None)
+                  if binary:
+                      arch = candidate
+                      break
+          metadata = next((n for n in names if n.endswith("assets/bin/Data/Managed/Metadata/global-metadata.dat")), None)
+          if metadata is None:
+              metadata = next((n for n in names if n.endswith("/global-metadata.dat")), None)
+
+          print("Selected ABI:", arch)
+          print("Binary entry:", binary)
+          print("Metadata entry:", metadata)
+          if not binary or not metadata:
+              print("APK entries containing il2cpp/metadata:")
+              print("\\n".join(n for n in names if "il2cpp" in n.lower() or "metadata" in n.lower())[:12000])
+              raise SystemExit("Unable to extract IL2CPP binary and metadata.")
+
+          Path("input/Cpp2IL").mkdir(parents=True, exist_ok=True)
+          with apk.open(binary) as src, open("input/Cpp2IL/libil2cpp.so", "wb") as dst:
+              shutil.copyfileobj(src, dst)
+          with apk.open(metadata) as src, open("input/Cpp2IL/global-metadata.dat", "wb") as dst:
+              shutil.copyfileobj(src, dst)
+          print("Binary bytes:", Path("input/Cpp2IL/libil2cpp.so").stat().st_size)
+          print("Metadata bytes:", Path("input/Cpp2IL/global-metadata.dat").stat().st_size)
+          '@ | Set-Content extract_cpp2il_inputs.py
+          python extract_cpp2il_inputs.py
+
           $release = Invoke-RestMethod "https://api.github.com/repos/SamboyCoding/Cpp2IL/releases/289143069"
           $asset = $release.assets | Where-Object { $_.name -eq 'Cpp2IL-2022.1.0-pre-release.21-Windows.exe' } | Select-Object -First 1
           if (!$asset) { throw "Cpp2IL Windows x64 release asset was not found." }
           Invoke-WebRequest $asset.browser_download_url -OutFile tools/Cpp2IL.exe
+
+          $binary = (Resolve-Path input/Cpp2IL/libil2cpp.so).Path
+          $metadata = (Resolve-Path input/Cpp2IL/global-metadata.dat).Path
           $gameFolder = (Resolve-Path input/game).Path
-          $binary = Join-Path $gameFolder "lib/arm64-v8a/libil2cpp.so"
-          $metadata = Join-Path $gameFolder "assets/bin/Data/Managed/Metadata/global-metadata.dat"
-          if (!(Test-Path $binary)) { throw "ARM64 libil2cpp.so was not found at $binary" }
-          if (!(Test-Path $metadata)) { throw "global-metadata.dat was not found at $metadata" }
           $out = Join-Path (Get-Location) "output/Cpp2IL"
           New-Item -ItemType Directory -Force $out | Out-Null
-          Write-Host "Running Cpp2IL with explicit Android IL2CPP binary and metadata paths."
-          & tools/Cpp2IL.exe "--game-path=$gameFolder" "--force-binary-path=$binary" "--force-metadata-path=$metadata" "--force-unity-version=6000.3.18" "--output-as=dll_il_recovery" "--output-to=$out" --verbose 2>&1 | Tee-Object -FilePath output/cpp2il.log
+          Write-Host "Running Cpp2IL with explicit IL2CPP inputs and Unity version 6000.3.18f1."
+          & tools/Cpp2IL.exe "--game-path=$gameFolder" "--force-binary-path=$binary" "--force-metadata-path=$metadata" "--force-unity-version=6000.3.18f1" "--output-as=dll_il_recovery" "--output-to=$out" --verbose 2>&1 | Tee-Object -FilePath output/cpp2il.log
           $code = $LASTEXITCODE
           Write-Host "Cpp2IL exit code: $code"
           $recovered = Get-ChildItem $out -Recurse -File -ErrorAction SilentlyContinue
           Write-Host "Cpp2IL output file count: $($recovered.Count)"
           $recovered | Select-Object -First 150 FullName, Length | Format-Table -AutoSize
           if ($code -ne 0 -or $recovered.Count -eq 0) {
-            Write-Warning "Cpp2IL did not produce a complete recovery. Logs are included for diagnosis."
-          }
-
-      - name: Decompile recovered Assembly-CSharp to readable C#
-        continue-on-error: true
-        shell: pwsh
-        run: |
-          dotnet tool install ilspycmd --tool-path tools/ilspy
-          $assembly = "output/Cpp2IL/Assembly-CSharp.dll"
-          if (!(Test-Path $assembly)) { throw "Cpp2IL Assembly-CSharp.dll is missing." }
-          $dest = "output/DecompiledCSharp"
-          New-Item -ItemType Directory -Force $dest | Out-Null
-          & tools/ilspy/ilspycmd.exe -p -o $dest $assembly 2>&1 | Tee-Object -FilePath output/ilspy.log
-          $code = $LASTEXITCODE
-          $cs = Get-ChildItem $dest -Recurse -Filter *.cs -File -ErrorAction SilentlyContinue
-          Write-Host "ILSpy exit code: $code"
-          Write-Host "Readable C# file count: $($cs.Count)"
-          $cs | Select-Object -First 120 FullName, Length | Format-Table -AutoSize
-          if ($code -ne 0 -or $cs.Count -eq 0) {
-            Write-Warning "ILSpy could not create readable C# source. Its log is included."
+            Write-Warning "Cpp2IL did not produce recovered source output. The log is saved for diagnosis."
           }
 
       - name: Upload recovered Unity assets
