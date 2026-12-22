@@ -1,0 +1,168 @@
+name: Recover Unity Assets from OBB
+
+on:
+  push:
+    paths:
+      - '.github/workflows/recover-obb.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect-obb:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Prepare folders
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force input, output | Out-Null
+
+      - name: Download matching LAC 2.0.1 OBB
+        shell: pwsh
+        run: |
+          $url = 'https://dlapk1106.apk.house/storage/23/702/880/702880/com.MA.LAC-2.0.1-65.obb?s=FwmOpsZ6W-m_MTI-leSN9w&e=1798048510&lang=en&apk_id=519327&obb_id=41810&premium_speed=0'
+          curl.exe -L --fail --retry 3 --retry-delay 3 --output input/com.MA.LAC-2.0.1-65.obb $url
+          if (!(Test-Path input/com.MA.LAC-2.0.1-65.obb)) { throw "OBB download produced no file." }
+          $size = (Get-Item input/com.MA.LAC-2.0.1-65.obb).Length
+          Write-Host "Downloaded OBB bytes: $size"
+          if ($size -ne 402880516) { throw "Unexpected OBB size. Expected 402880516 bytes." }
+          Get-FileHash input/com.MA.LAC-2.0.1-65.obb -Algorithm SHA256 | Format-List
+
+      - name: Inspect OBB container and locate Unity assets
+        shell: pwsh
+        run: |
+          @'
+          import json, zipfile, hashlib, struct
+          from pathlib import Path
+
+          p = Path("input/com.MA.LAC-2.0.1-65.obb")
+          with p.open("rb") as f:
+              header = f.read(64)
+          report = {
+              "file": p.name,
+              "size": p.stat().st_size,
+              "header_hex": header.hex(),
+              "header_ascii": "".join(chr(b) if 32 <= b < 127 else "." for b in header),
+              "is_zip": zipfile.is_zipfile(p),
+              "sha256": hashlib.sha256(p.read_bytes()).hexdigest()
+          }
+
+          if report["is_zip"]:
+              with zipfile.ZipFile(p) as z:
+                  infos = z.infolist()
+                  report["entry_count"] = len(infos)
+                  report["entries"] = [{"path": x.filename, "size": x.file_size, "compressed": x.compress_size} for x in infos[:1000]]
+                  keywords = ("unity", "asset", "bundle", "map", "scene", "level", "stream", "data", "resource", "shared")
+                  selected = [x for x in infos if any(k in x.filename.lower() for k in keywords)]
+                  report["selected_count"] = len(selected)
+                  root = Path("output/ObbExtracted")
+                  extracted = []
+                  for info in selected:
+                      if info.is_dir():
+                          continue
+                      target = (root / info.filename).resolve()
+                      if root.resolve() not in target.parents:
+                          continue
+                      target.parent.mkdir(parents=True, exist_ok=True)
+                      with z.open(info) as src, target.open("wb") as dst:
+                          while True:
+                              chunk = src.read(1024*1024)
+                              if not chunk: break
+                              dst.write(chunk)
+                      extracted.append({"path": info.filename, "size": info.file_size})
+                  report["extracted_count"] = len(extracted)
+                  report["extracted"] = extracted
+          else:
+              report["entry_count"] = 0
+              report["entries"] = []
+              report["unityfs_magic"] = header.startswith((b"UnityFS", b"UnityRaw", b"UnityWeb"))
+              report["note"] = "OBB is not a ZIP container; pass the raw OBB to AssetRipper if it is a Unity bundle."
+
+          Path("output/OBB_INSPECTION.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+          print(json.dumps({k:v for k,v in report.items() if k not in ("entries","extracted")}, indent=2))
+          if report["is_zip"]:
+              print("First entries:")
+              for entry in report["entries"][:100]:
+                  print(entry)
+          '@ | Set-Content inspect_obb.py
+          python inspect_obb.py
+
+      - name: Download AssetRipper
+        shell: pwsh
+        run: |
+          $release = Invoke-RestMethod "https://api.github.com/repos/AssetRipper/AssetRipper/releases/latest"
+          $asset = $release.assets | Where-Object { $_.name -eq 'AssetRipper_win_x64.zip' } | Select-Object -First 1
+          if (!$asset) { throw "AssetRipper Windows x64 package not found." }
+          Invoke-WebRequest $asset.browser_download_url -OutFile assetripper.zip
+          Expand-Archive assetripper.zip tools/assetripper -Force
+
+      - name: Import OBB or extracted Unity data into AssetRipper
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem tools/assetripper -Recurse -File | Where-Object { $_.Name -eq 'AssetRipper.GUI.Free.exe' } | Select-Object -First 1
+          if (!$exe) { throw "AssetRipper executable not found." }
+          $port = 17865
+          $log = Join-Path (Get-Location) "output/assetripper-obb.log"
+          $proc = Start-Process -FilePath $exe.FullName -ArgumentList @("--headless","--port","$port","--log-path",$log) -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path (Get-Location) "output/assetripper-obb-stdout.log") -RedirectStandardError (Join-Path (Get-Location) "output/assetripper-obb-stderr.log")
+          try {
+            $ready = $false
+            for ($i=0; $i -lt 90; $i++) {
+              if ($proc.HasExited) { throw "AssetRipper exited during startup." }
+              try {
+                $null = Invoke-WebRequest "http://127.0.0.1:$port/" -TimeoutSec 3
+                $ready = $true
+                break
+              } catch { Start-Sleep -Seconds 2 }
+            }
+            if (!$ready) { throw "AssetRipper did not start." }
+            $candidates = @()
+            $rawObb = (Resolve-Path input/com.MA.LAC-2.0.1-65.obb).Path
+            $candidates += $rawObb
+            if (Test-Path output/ObbExtracted) {
+              $candidates += Get-ChildItem output/ObbExtracted -Recurse -File | Where-Object {
+                $_.Length -gt 4096 -and ($_.Extension -in @('.assets','.bundle','.unity3d','.resource','.ress','.dat') -or $_.Name -match 'level|map|scene|sharedassets|globalgamemanagers')
+              } | Select-Object -ExpandProperty FullName
+            }
+            foreach ($candidate in $candidates) {
+              Write-Host "Trying AssetRipper input: $candidate"
+              try {
+                $load = Invoke-WebRequest -Method Post -Uri "http://127.0.0.1:$port/LoadFile" -Body @{ Path = $candidate } -ContentType 'application/x-www-form-urlencoded' -TimeoutSec 7200
+                Write-Host "Load status: $($load.StatusCode)"
+                $safe = [System.IO.Path]::GetFileNameWithoutExtension($candidate) -replace '[^a-zA-Z0-9_-]','_'
+                $exportPath = Join-Path (Get-Location) "output/AssetRipperOBB/$safe"
+                New-Item -ItemType Directory -Force $exportPath | Out-Null
+                $export = Invoke-WebRequest -Method Post -Uri "http://127.0.0.1:$port/Export/UnityProject" -Body @{ Path = $exportPath; CreateSubfolder = 'false' } -ContentType 'application/x-www-form-urlencoded' -TimeoutSec 7200
+                Write-Host "Export status: $($export.StatusCode)"
+              } catch {
+                Write-Warning "Could not import candidate $candidate : $_"
+              }
+            }
+          } finally {
+            if ($proc -and !$proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+          }
+          $files = Get-ChildItem output/AssetRipperOBB -Recurse -File -ErrorAction SilentlyContinue
+          $scenes = $files | Where-Object { $_.Extension -eq '.unity' }
+          $models = $files | Where-Object { $_.Extension -in @('.fbx','.obj','.gltf','.glb','.blend') }
+          Write-Host "OBB exports file count: $($files.Count)"
+          Write-Host "OBB exports scene count: $($scenes.Count)"
+          Write-Host "OBB exports model count: $($models.Count)"
+          $files | Group-Object Extension | Sort-Object Count -Descending | Select-Object -First 30 Name, Count | Format-Table
+          $scenes | Select-Object -ExpandProperty FullName
+          if (Test-Path $log) { Get-Content $log -Tail 160 }
+
+      - name: Upload OBB and recovered assets
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Les-OBB-Assets-Recovery
+          path: |
+            input/com.MA.LAC-2.0.1-65.obb
+            output/
+          if-no-files-found: warn
+          retention-days: 30
+          compression-level: 0
