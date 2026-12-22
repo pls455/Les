@@ -27,6 +27,11 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+
       - name: Download APK
         shell: pwsh
         env:
@@ -248,6 +253,49 @@ jobs:
             Write-Warning "Cpp2IL did not produce recovered source output. The log is saved for diagnosis."
           }
 
+      - name: Build Rodroid IL2CPP body recovery tool
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          git clone --depth 1 https://github.com/rodroidmods/il2cpp-dumper-rs.git tools/rodroid
+          cargo build --manifest-path tools/rodroid/Cargo.toml --release --bin il2cpp_dumper
+          if (!(Test-Path tools/rodroid/target/release/il2cpp_dumper.exe)) {
+            throw "Rodroid IL2CPP dumper executable was not built."
+          }
+          & tools/rodroid/target/release/il2cpp_dumper.exe --version
+
+      - name: Recover ARM64 C# method bodies with Rodroid
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $binary = (Resolve-Path input/Cpp2IL/libil2cpp.so).Path
+          $metadata = (Resolve-Path input/Cpp2IL/global-metadata.dat).Path
+          $out = Join-Path (Get-Location) "output/Rodroid"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          Write-Host "Running Rodroid v8.5 on ARM64 / metadata v39, filtering Assembly-CSharp."
+          & tools/rodroid/target/release/il2cpp_dumper.exe $binary $metadata $out --cs --pseudo-include-assembly Assembly-CSharp --no-pseudo-prompt 2>&1 | Tee-Object -FilePath output/rodroid.log
+          $code = $LASTEXITCODE
+          $dump = Get-ChildItem $out -Recurse -Filter dump.cs -File -ErrorAction SilentlyContinue | Select-Object -First 1
+          $split = Get-ChildItem $out -Recurse -Filter *.cs -File -ErrorAction SilentlyContinue
+          $dlls = Get-ChildItem $out -Recurse -Filter Assembly-CSharp.dll -File -ErrorAction SilentlyContinue
+          Write-Host "Rodroid exit code: $code"
+          Write-Host "Rodroid dump.cs found: $([bool]$dump)"
+          Write-Host "Rodroid split C# files: $($split.Count)"
+          Write-Host "Rodroid recovered Assembly-CSharp DLLs: $($dlls.Count)"
+          if ($dump) {
+            $content = Get-Content $dump.FullName -Raw
+            $throws = ([regex]::Matches($content, 'throw null;|NotImplementedException')).Count
+            $bodyHeaders = ([regex]::Matches($content, '(?m)^\s*(public|private|protected|internal).+\(')).Count
+            $logic = ([regex]::Matches($content, '\b(if|while|for|switch|return)\b')).Count
+            Write-Host "Rodroid method declaration markers: $bodyHeaders"
+            Write-Host "Rodroid logic markers: $logic"
+            Write-Host "Rodroid placeholder markers: $throws"
+            Get-Content $dump.FullName -TotalCount 220
+          }
+          if ($code -ne 0 -or (!$dump -and $split.Count -eq 0)) {
+            Write-Warning "Rodroid recovery did not produce readable output. Keep output/rodroid.log for diagnosis."
+          }
+
       - name: Decompile recovered Assembly-CSharp into readable C#
         continue-on-error: true
         uses: actions/setup-dotnet@v4
@@ -288,7 +336,7 @@ jobs:
           if ($sample) {
             Write-Host "=== PlayerControl decompiled preview ==="
             Get-Content $sample.FullName -TotalCount 180
-            $bodyCount = (Select-String -Path $sample.FullName -Pattern '\\breturn\\b|\\bif\\s*\\(|\\bwhile\\s*\\(|\\bfor\\s*\\(').Count
+            $bodyCount = (Select-String -Path $sample.FullName -Pattern '\b(return|if|while|for)\b').Count
             Write-Host "PlayerControl logic markers: $bodyCount"
           }
           if ($sources.Count -eq 0) {
