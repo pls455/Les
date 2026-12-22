@@ -16,6 +16,9 @@
 - assets/bin/Data/ScriptingAssemblies.json
 
 ## Confirmed game-specific source paths
+A fresh scan of the raw metadata found **763 unique `.cs` source-path strings**, of which **339** are outside the bundled Mirror and Yodo1 SDK trees. These are path references retained in metadata, not recoverable source files. A reproducible extractor is included at `recovery/extract_metadata_inventory.py` and the workflow runs it automatically.
+
+
 The metadata retains original-looking source paths, including:
 - Assets/Scripts/Character/PlayerControl.cs
 - Assets/Scripts/Character/InventoryData.cs
