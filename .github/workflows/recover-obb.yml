@@ -12,7 +12,7 @@ permissions:
 jobs:
   inspect-obb:
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -95,10 +95,12 @@ jobs:
       - name: Download AssetRipper
         shell: pwsh
         run: |
-          $release = Invoke-RestMethod "https://api.github.com/repos/AssetRipper/AssetRipper/releases/latest"
-          $asset = $release.assets | Where-Object { $_.name -eq 'AssetRipper_win_x64.zip' } | Select-Object -First 1
-          if (!$asset) { throw "AssetRipper Windows x64 package not found." }
-          Invoke-WebRequest $asset.browser_download_url -OutFile assetripper.zip
+          $url = 'https://github.com/AssetRipper/AssetRipper/releases/latest/download/AssetRipper_win_x64.zip'
+          Write-Host "Downloading AssetRipper through the official latest-release redirect (no GitHub release API call)."
+          Invoke-WebRequest -Uri $url -OutFile assetripper.zip
+          if (!(Test-Path assetripper.zip) -or (Get-Item assetripper.zip).Length -lt 1000000) {
+            throw "AssetRipper archive download failed or is unexpectedly small."
+          }
           Expand-Archive assetripper.zip tools/assetripper -Force
 
       - name: Import OBB or extracted Unity data into AssetRipper
