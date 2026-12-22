@@ -431,6 +431,115 @@ jobs:
           - CSharp files generated: $($cs.Count)
           - Note: Decompiled code may contain approximation, missing method bodies, or IL recovery limitations. Verify before reuse.
           "@ | Set-Content output/DECOMPILED_SOURCE_REPORT.md
+      - name: Audit recovered Unity project and CSharp sources
+        if: always()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          New-Item -ItemType Directory -Force output | Out-Null
+          $project = Get-ChildItem output/UnityProject -Directory -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (!$project) { $project = Get-Item output/UnityProject -ErrorAction SilentlyContinue }
+          $assets = if ($project) { Join-Path $project.FullName 'Assets' } else { 'output/UnityProject/Assets' }
+          $settings = if ($project) { Join-Path $project.FullName 'ProjectSettings' } else { 'output/UnityProject/ProjectSettings' }
+          $packages = if ($project) { Join-Path $project.FullName 'Packages' } else { 'output/UnityProject/Packages' }
+          $all = @(Get-ChildItem output/UnityProject -Recurse -File -ErrorAction SilentlyContinue)
+          $assetFiles = @(Get-ChildItem $assets -Recurse -File -ErrorAction SilentlyContinue)
+          $scripts = @($assetFiles | Where-Object { $_.Extension -eq '.cs' })
+          $scenes = @($assetFiles | Where-Object { $_.Extension -eq '.unity' })
+          $prefabs = @($assetFiles | Where-Object { $_.Extension -eq '.prefab' })
+          $models = @($assetFiles | Where-Object { $_.Extension -in @('.fbx','.obj','.gltf','.glb') })
+          $materials = @($assetFiles | Where-Object { $_.Extension -eq '.mat' })
+          $textures = @($assetFiles | Where-Object { $_.Extension -in @('.png','.jpg','.jpeg','.tga','.psd','.exr','.hdr') })
+          $audio = @($assetFiles | Where-Object { $_.Extension -in @('.wav','.mp3','.ogg','.aiff') })
+          $cppSources = @(Get-ChildItem output/Decompiled -Recurse -Filter *.cs -File -ErrorAction SilentlyContinue)
+          $rodroidSources = @(Get-ChildItem output/Decompiled/Rodroid-Assembly-CSharp -Recurse -Filter *.cs -File -ErrorAction SilentlyContinue)
+          $dump = Get-ChildItem output/Rodroid -Recurse -Filter dump.cs -File -ErrorAction SilentlyContinue | Select-Object -First 1
+          $placeholderCount = 0
+          $braceWarnings = 0
+          foreach ($file in @($scripts) + @($cppSources)) {
+            try {
+              $content = Get-Content $file.FullName -Raw
+              $placeholderCount += ([regex]::Matches($content, 'throw null;|NotImplementedException|TODO:.*(stub|missing)')).Count
+              $opens = ([regex]::Matches($content, '\{')).Count
+              $closes = ([regex]::Matches($content, '\}')).Count
+              if ($opens -ne $closes) { $braceWarnings++ }
+            } catch { Write-Warning "Could not inspect $($file.FullName): $_" }
+          }
+          $projectVersion = Join-Path $settings 'ProjectVersion.txt'
+          $manifest = Join-Path $packages 'manifest.json'
+          $report = [ordered]@{
+            generated_utc = (Get-Date).ToUniversalTime().ToString('o')
+            exported_project_directory = if ($project) { $project.FullName } else { $null }
+            unity_project_detected = [bool]$project
+            assets_directory_detected = Test-Path $assets
+            project_settings_detected = Test-Path $settings
+            project_version_file_detected = Test-Path $projectVersion
+            packages_manifest_detected = Test-Path $manifest
+            total_exported_files = $all.Count
+            asset_files = $assetFiles.Count
+            scenes = $scenes.Count
+            prefabs = $prefabs.Count
+            models = $models.Count
+            materials = $materials.Count
+            textures = $textures.Count
+            audio_files = $audio.Count
+            asset_csharp_scripts = $scripts.Count
+            cpp2il_decompiled_csharp_files = $cppSources.Count
+            rodroid_decompiled_csharp_files = $rodroidSources.Count
+            rodroid_dump_found = [bool]$dump
+            recovered_method_body_logic_markers = if ($dump) { ([regex]::Matches((Get-Content $dump.FullName -Raw), '\b(if|while|for|switch|return)\b')).Count } else { 0 }
+            placeholder_markers_found = $placeholderCount
+            crude_brace_balance_warnings = $braceWarnings
+          }
+          $report | ConvertTo-Json -Depth 5 | Set-Content output/RECOVERY_AUDIT.json
+          $lines = @(
+            '# Recovery audit',
+            '',
+            'This report checks the extracted Unity project and recovered CSharp output. It does not certify that the original project or all original method bodies were recovered.',
+            '',
+            '## Unity project structure',
+            "- Project folder detected: $($report.unity_project_detected)",
+            "- Assets folder detected: $($report.assets_directory_detected)",
+            "- ProjectSettings detected: $($report.project_settings_detected)",
+            "- ProjectVersion.txt detected: $($report.project_version_file_detected)",
+            "- Packages/manifest.json detected: $($report.packages_manifest_detected)",
+            '',
+            '## Extracted assets',
+            "- Total exported files: $($report.total_exported_files)",
+            "- Assets: $($report.asset_files)",
+            "- Scenes: $($report.scenes)",
+            "- Prefabs: $($report.prefabs)",
+            "- Models: $($report.models)",
+            "- Materials: $($report.materials)",
+            "- Textures: $($report.textures)",
+            "- Audio files: $($report.audio_files)",
+            '',
+            '## Recovered code',
+            "- CSharp files in AssetRipper export: $($report.asset_csharp_scripts)",
+            "- CSharp files decompiled from Cpp2IL: $($report.cpp2il_decompiled_csharp_files)",
+            "- CSharp files decompiled from Rodroid: $($report.rodroid_decompiled_csharp_files)",
+            "- Rodroid dump.cs found: $($report.rodroid_dump_found)",
+            "- Approximate logic markers in dump.cs: $($report.recovered_method_body_logic_markers)",
+            "- Placeholder markers: $($report.placeholder_markers_found)",
+            "- Simple brace-balance warnings: $($report.crude_brace_balance_warnings)",
+            '',
+            '## Important limitations',
+            '- Decompiled CSharp is reconstructed output, not the original authored source.',
+            '- Brace counting is only a rough warning and is not a CSharp compiler.',
+            '- Unity editor import, missing references, serialized scene links, and runtime behavior still require validation in Unity.',
+            '',
+            '## Opening the project',
+            '1. Extract the artifact ZIP.',
+            '2. Open the detected exported project folder in Unity Hub.',
+            '3. Use the Unity version recorded in ProjectSettings/ProjectVersion.txt when present; otherwise use the APK Unity version 6000.3.18f1 as the starting point.',
+            '4. Let Unity reimport assets, then inspect Console errors before attempting an Android build.'
+          )
+          $lines | Set-Content output/RECOVERY_AUDIT.md
+          Write-Host '=== RECOVERY AUDIT ==='
+          Get-Content output/RECOVERY_AUDIT.md
+          if (!$report.assets_directory_detected -or $report.asset_files -eq 0) {
+            Write-Warning 'Unity Assets folder is missing or empty; inspect AssetRipper export logs.'
+          }
       - name: Upload recovered Unity assets
         if: always()
         uses: actions/upload-artifact@v4
