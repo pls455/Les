@@ -58,6 +58,10 @@ jobs:
             throw "Required IL2CPP files were not found in the APK."
           }
 
+      - name: Extract metadata source-path inventory
+        shell: pwsh
+        run: python recovery/extract_metadata_inventory.py input/global-metadata.dat --output output
+
       - name: Download compatible Il2CppDumper CLI
         shell: pwsh
         run: |
