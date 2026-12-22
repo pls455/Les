@@ -152,6 +152,30 @@ jobs:
           - Note: Asset extraction does not restore original source scripts or guarantee a directly playable project.
           "@ | Set-Content output/ASSET_RECOVERY_REPORT.md
 
+          $project = "output/UnityProject/ExportedProject/Assets"
+          $all = Get-ChildItem $project -Recurse -File
+          $counts = $all | Group-Object Extension | Sort-Object Count -Descending
+          $sceneFiles = Get-ChildItem "$project/Scenes" -Recurse -File -ErrorAction SilentlyContinue
+          $scriptFiles = Get-ChildItem "$project/Scripts" -Recurse -Filter *.cs -File -ErrorAction SilentlyContinue
+          $interesting = $scriptFiles | Where-Object {
+            $_.BaseName -match 'Player|Zombie|Enemy|Health|Weapon|Gun|Map|Level|Scene|Character|AI|Controller|Vehicle|Car|Network|Spawn|Damage'
+          }
+          $inventory = [ordered]@{
+            total_asset_files = $all.Count
+            csharp_script_files = $scriptFiles.Count
+            scene_files = @($sceneFiles | ForEach-Object { $_.FullName.Replace((Get-Location).Path + "\\", "") })
+            extension_counts = @($counts | ForEach-Object { [ordered]@{ extension = $_.Name; count = $_.Count } })
+            gameplay_script_candidates = @($interesting | ForEach-Object { $_.FullName.Replace((Get-Location).Path + "\\", "") })
+          }
+          $inventory | ConvertTo-Json -Depth 6 | Set-Content output/ASSET_INVENTORY.json
+          Write-Host "=== ASSET INVENTORY ==="
+          Get-Content output/ASSET_INVENTORY.json
+          Write-Host "=== KEY SCRIPT DECLARATIONS ==="
+          foreach ($file in ($interesting | Select-Object -First 35)) {
+            Write-Host "--- $($file.Name) ---"
+            Get-Content $file.FullName -TotalCount 100
+          }
+
       - name: Upload recovered Unity assets
         if: always()
         uses: actions/upload-artifact@v4
