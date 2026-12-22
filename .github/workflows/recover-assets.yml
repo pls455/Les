@@ -64,7 +64,7 @@ jobs:
 
           $port = 17863
           $log = Join-Path (Get-Location) "output/assetripper.log"
-          $args = @("--headless", "--port", "$port", "--logPath", $log)
+          $args = @("--headless", "--port", "$port", "--log-path", $log)
           $proc = Start-Process -FilePath $exe.FullName -ArgumentList $args -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path (Get-Location) "output/assetripper-stdout.log") -RedirectStandardError (Join-Path (Get-Location) "output/assetripper-stderr.log")
           try {
             $ready = $false
