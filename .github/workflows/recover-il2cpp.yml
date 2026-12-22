@@ -1,6 +1,9 @@
 name: Recover Unity IL2CPP from APK
 
 on:
+  push:
+    paths:
+      - '.github/workflows/recover-il2cpp.yml'
   workflow_dispatch:
     inputs:
       drive_file_id:
@@ -35,7 +38,7 @@ jobs:
       - name: Download APK from Google Drive
         shell: pwsh
         env:
-          DRIVE_FILE_ID: ${{ inputs.drive_file_id }}
+          DRIVE_FILE_ID: ${{ inputs.drive_file_id || '1zLuq6xmDO5K7eopsB42A3Qfv74nTbGOy' }}
         run: |
           python -m pip install --upgrade gdown
           gdown "https://drive.google.com/uc?id=$env:DRIVE_FILE_ID" -O game.apk --no-cookies
@@ -47,7 +50,7 @@ jobs:
       - name: Extract IL2CPP binaries and metadata
         shell: pwsh
         env:
-          APK_ARCH: ${{ inputs.architecture }}
+          APK_ARCH: ${{ inputs.architecture || 'arm64-v8a' }}
         run: |
           New-Item -ItemType Directory -Force input, tools, output | Out-Null
           @'
@@ -67,7 +70,7 @@ jobs:
               apk = outer
 
           names = apk.namelist()
-          arch = "${{ inputs.architecture }}"
+          arch = "${{ inputs.architecture || 'arm64-v8a' }}"
           lib = next((n for n in names if n.endswith(f"/{arch}/libil2cpp.so") or n == f"lib/{arch}/libil2cpp.so"), None)
           if lib is None:
               lib = next((n for n in names if n.endswith("/libil2cpp.so")), None)
@@ -113,13 +116,26 @@ jobs:
       - name: Run IL2CPP dump
         shell: pwsh
         run: |
-          $exe = Get-ChildItem tools/il2cppdumper -Recurse -Filter *.exe |
-            Where-Object { $_.Name -match 'Il2CppDumper' } |
+          # The release ZIP contains both a GUI executable and a console CLI.
+          # Select the exact console filename; never accidentally launch the GUI.
+          $exe = Get-ChildItem tools/il2cppdumper -Recurse -File |
+            Where-Object { $_.Name -eq 'Il2CppDumper.exe' } |
             Select-Object -First 1
-          if (!$exe) { throw "Il2CppDumper executable was not found in the downloaded release." }
-          & $exe.FullName (Resolve-Path input/libil2cpp.so).Path (Resolve-Path input/global-metadata.dat).Path (Join-Path (Get-Location) "output")
-          if ($LASTEXITCODE -ne 0) { throw "Il2CppDumper exited with code $LASTEXITCODE" }
-          Get-ChildItem output -Recurse | Select-Object FullName, Length
+          if (!$exe) {
+            Get-ChildItem tools/il2cppdumper -Recurse -File | Select-Object FullName
+            throw "Console Il2CppDumper.exe was not found in the downloaded release."
+          }
+          $lib = (Resolve-Path input/libil2cpp.so).Path
+          $metadata = (Resolve-Path input/global-metadata.dat).Path
+          $out = Join-Path (Get-Location) "output"
+          Write-Host "Running console dumper: $($exe.FullName)"
+          & $exe.FullName $lib $metadata $out 2>&1 | Tee-Object -FilePath output/il2cppdumper.log
+          $exitCode = $LASTEXITCODE
+          if ($exitCode -ne 0) {
+            Get-Content output/il2cppdumper.log -Tail 100
+            throw "Il2CppDumper CLI exited with code $exitCode"
+          }
+          Get-ChildItem output -Recurse -File | Select-Object FullName, Length
 
       - name: Save recovery notes
         if: always()
@@ -128,7 +144,7 @@ jobs:
           New-Item -ItemType Directory -Force output | Out-Null
           @"
           # IL2CPP recovery run
-          - APK architecture: ${{ inputs.architecture }}
+          - APK architecture: ${{ inputs.architecture || 'arm64-v8a' }}
           - Tool: AndnixSH/Il2CppDumper 3.2.1
           - Engine: Unity 6000.3.18f1
           - Input files: libil2cpp.so + global-metadata.dat
