@@ -20,3 +20,8 @@ To make this repository a genuinely editable game project, add the original Unit
 - `extracted/` — inspected APK contents, where redistribution is permitted
 - `docs/` — technical notes and recovery findings
 - `README.md` — project overview and status
+
+
+## Recovery automation
+
+A GitHub Actions workflow is available to run IL2CPP metadata recovery from the APK: see [recovery/GITHUB_ACTIONS_GUIDE.md](recovery/GITHUB_ACTIONS_GUIDE.md). The workflow downloads the APK from its public Google Drive link at run time and stores results as a downloadable Actions artifact; it does not commit the APK or generated binaries to Git history.
