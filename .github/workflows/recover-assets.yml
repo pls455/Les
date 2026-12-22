@@ -394,35 +394,44 @@ jobs:
         continue-on-error: true
         shell: pwsh
         run: |
-          dotnet tool install ilspycmd --tool-path tools/ilspy
-          $ilspy = Join-Path (Get-Location) "tools/ilspy/ilspycmd.exe"
-          $source = Join-Path (Get-Location) "output/Cpp2IL"
-          $dest = Join-Path (Get-Location) "output/DecompiledCSharp"
+          $ilspyExe = Get-ChildItem tools/ilspy -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -in @('ilspycmd.exe','ilspycmd') } | Select-Object -First 1
+          if (!$ilspyExe) {
+            dotnet tool install ilspycmd --tool-path tools/ilspy
+            $ilspyExe = Get-ChildItem tools/ilspy -Recurse -File | Where-Object { $_.Name -in @('ilspycmd.exe','ilspycmd') } | Select-Object -First 1
+          }
+          if (!$ilspyExe) { throw 'ILSpy command shim was not found.' }
+          Write-Host "Using ILSpy: $($ilspyExe.FullName)"
+          $source = Join-Path (Get-Location) 'output/Cpp2IL'
+          $dest = Join-Path (Get-Location) 'output/DecompiledCSharp'
           New-Item -ItemType Directory -Force $dest | Out-Null
-          $targets = @("Assembly-CSharp.dll", "ArabicSupport.dll", "Mirror.dll", "Mirror.Components.dll", "Mirror.Authenticators.dll", "Mirror.Transports.dll", "kcp2k.dll", "Telepathy.dll")
+          $targets = @('Assembly-CSharp.dll', 'ArabicSupport.dll', 'Mirror.dll', 'Mirror.Components.dll', 'Mirror.Authenticators.dll', 'Mirror.Transports.dll', 'kcp2k.dll', 'Telepathy.dll')
+          $success = 0
           foreach ($name in $targets) {
             $assembly = Join-Path $source $name
             if (Test-Path $assembly) {
               $folder = Join-Path $dest ([IO.Path]::GetFileNameWithoutExtension($name))
               New-Item -ItemType Directory -Force $folder | Out-Null
               Write-Host "Decompiling $name"
-              & $ilspy -p -o $folder $assembly 2>&1 | Tee-Object -FilePath (Join-Path $dest "$name.log")
-              Write-Host "ILSpy exit code: $LASTEXITCODE"
+              & $ilspyExe.FullName -p -o $folder $assembly 2>&1 | Tee-Object -FilePath (Join-Path $dest "$name.log")
+              $code = $LASTEXITCODE
+              Write-Host "ILSpy exit code for $name = $code"
+              if ($code -eq 0) { $success++ }
             } else {
               Write-Warning "Assembly not found: $name"
             }
           }
           $cs = Get-ChildItem $dest -Recurse -Filter *.cs -File -ErrorAction SilentlyContinue
+          Write-Host "Successful assembly decompilations: $success"
           Write-Host "Readable CSharp files generated: $($cs.Count)"
           $cs | Select-Object -First 200 FullName, Length | Format-Table -AutoSize
           @"
           # Decompiled source report
           - Tool: ILSpy command line
           - Target: Cpp2IL recovered IL assemblies
+          - Successful assembly decompilations: $success
           - CSharp files generated: $($cs.Count)
           - Note: Decompiled code may contain approximation, missing method bodies, or IL recovery limitations. Verify before reuse.
           "@ | Set-Content output/DECOMPILED_SOURCE_REPORT.md
-
       - name: Upload recovered Unity assets
         if: always()
         uses: actions/upload-artifact@v4
