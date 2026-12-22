@@ -248,6 +248,45 @@ jobs:
             Write-Warning "Cpp2IL did not produce recovered source output. The log is saved for diagnosis."
           }
 
+      - name: Decompile recovered Assembly-CSharp into readable C#
+        continue-on-error: true
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Install ILSpy command-line decompiler
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          dotnet tool install ilspycmd --tool-path tools/ilspy --version 11.3.0.10298
+          & tools/ilspy/ilspycmd.exe --version
+
+      - name: Export readable C# source project
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $assembly = (Resolve-Path output/Cpp2IL/Assembly-CSharp.dll).Path
+          $references = (Resolve-Path output/Cpp2IL).Path
+          $destination = Join-Path (Get-Location) "output/Decompiled/Assembly-CSharp"
+          New-Item -ItemType Directory -Force $destination | Out-Null
+          & tools/ilspy/ilspycmd.exe --project --nested-directories --ignore-decompilation-errors --referencepath $references --outputdir $destination $assembly 2>&1 | Tee-Object -FilePath output/ilspy.log
+          $ilspyCode = $LASTEXITCODE
+          $sources = Get-ChildItem $destination -Recurse -Filter *.cs -File -ErrorAction SilentlyContinue
+          $projectFile = Get-ChildItem $destination -Filter *.csproj -File -ErrorAction SilentlyContinue
+          Write-Host "ILSpy exit code: $ilspyCode"
+          Write-Host "Readable C# source files: $($sources.Count)"
+          Write-Host "Project files: $($projectFile.Count)"
+          $sample = Get-ChildItem $destination -Recurse -Filter PlayerControl.cs -File -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($sample) {
+            Write-Host "=== PlayerControl decompiled preview ==="
+            Get-Content $sample.FullName -TotalCount 180
+            $bodyCount = (Select-String -Path $sample.FullName -Pattern '\\breturn\\b|\\bif\\s*\\(|\\bwhile\\s*\\(|\\bfor\\s*\\(').Count
+            Write-Host "PlayerControl logic markers: $bodyCount"
+          }
+          if ($sources.Count -eq 0) {
+            Write-Warning "ILSpy did not produce C# source files; see output/ilspy.log."
+          }
+
       - name: Upload recovered Unity assets
         if: always()
         uses: actions/upload-artifact@v4
