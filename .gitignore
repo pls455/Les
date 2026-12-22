@@ -1,0 +1,32 @@
+# Unity generated files
+[Ll]ibrary/
+[Tt]emp/
+[Oo]bj/
+[Bb]uild/
+[Bb]uilds/
+[Ll]ogs/
+[Uu]ser[Ss]ettings/
+[Mm]emoryCaptures/
+[Rr]ecordings/
+
+# IDE
+.vs/
+.idea/
+*.csproj
+*.sln
+*.user
+*.suo
+
+# Android / Gradle
+.gradle/
+**/build/
+local.properties
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Signing secrets
+*.keystore
+*.jks
+keystore.properties
