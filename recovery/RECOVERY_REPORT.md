@@ -43,3 +43,19 @@ The original C# source code, original Unity project settings, and editor scene/p
 1. Use a metadata-aware IL2CPP dumper on the ARM64 libil2cpp.so and global-metadata.dat.
 2. Extract UnityFS serialized data and recover assets/scenes/prefabs where possible.
 3. Rebuild a Unity 6000.3.18f1 project skeleton and restore missing script behavior from reconstructed output.
+
+
+## 2026-12-22 — Native C# recovery pass
+
+- APK target: Unity 6000.3.18f1, Android arm64-v8a, IL2CPP metadata v39.
+- AssetRipper 2.0.0 exported 961 files (the exported Unity project currently has 890 files and one recovered scene: `BeforeMenu.unity`).
+- Rodroid Il2CppDumper v8.5.0 ran with both `--cs` and `--method-body-mode=csharp`.
+- Rodroid reported 5,747 recovered Assembly-CSharp method bodies and 6 fallback stubs.
+- Direct output: 428 C#-like files across recovered assemblies; `dump.cs` is 6.5 MB / 189,267 lines.
+- Automated dump scan counted 56,606 control-flow markers and zero `throw null` / `NotImplementedException` placeholders.
+- Key direct-source outputs include PlayerControl.cs, PlayerHealth.cs, NpcZombie.cs, CarControl.cs, PlayerWeapon.cs, DownloadMaps.cs and MapCrypto.cs.
+
+**Important:** this is experimental native-to-C# reconstruction, not the original source. Review `[recovery: ...]` annotations, unresolved calls, undefined locals and pointer/offset operations. The source output is not guaranteed to compile unchanged. The current Unity export only contains `BeforeMenu.unity`; gameplay maps may be external or separately packaged.
+
+Latest successful run: https://github.com/pls455/Les/actions/runs/51125400511
+Artifact: https://github.com/pls455/Les/actions/runs/51125400511/artifacts/17576123931
