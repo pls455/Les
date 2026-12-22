@@ -184,11 +184,15 @@ jobs:
           $asset = $release.assets | Where-Object { $_.name -eq 'Cpp2IL-2022.1.0-pre-release.21-Windows.exe' } | Select-Object -First 1
           if (!$asset) { throw "Cpp2IL Windows x64 release asset was not found." }
           Invoke-WebRequest $asset.browser_download_url -OutFile tools/Cpp2IL.exe
-          $gameFolder = (Resolve-Path game.apk).Path
+          $gameFolder = (Resolve-Path input/game).Path
+          $binary = Join-Path $gameFolder "lib/arm64-v8a/libil2cpp.so"
+          $metadata = Join-Path $gameFolder "assets/bin/Data/Managed/Metadata/global-metadata.dat"
+          if (!(Test-Path $binary)) { throw "ARM64 libil2cpp.so was not found at $binary" }
+          if (!(Test-Path $metadata)) { throw "global-metadata.dat was not found at $metadata" }
           $out = Join-Path (Get-Location) "output/Cpp2IL"
           New-Item -ItemType Directory -Force $out | Out-Null
-          Write-Host "Running Cpp2IL directly against the Android APK so it can detect Android paths."
-          & tools/Cpp2IL.exe "--game-path=$gameFolder" "--output-as=dll_il_recovery" "--output-to=$out" --verbose 2>&1 | Tee-Object -FilePath output/cpp2il.log
+          Write-Host "Running Cpp2IL with explicit Android IL2CPP binary and metadata paths."
+          & tools/Cpp2IL.exe "--game-path=$gameFolder" "--force-binary-path=$binary" "--force-metadata-path=$metadata" "--force-unity-version=6000.3.18" "--output-as=dll_il_recovery" "--output-to=$out" --verbose 2>&1 | Tee-Object -FilePath output/cpp2il.log
           $code = $LASTEXITCODE
           Write-Host "Cpp2IL exit code: $code"
           $recovered = Get-ChildItem $out -Recurse -File -ErrorAction SilentlyContinue
