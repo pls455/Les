@@ -1,0 +1,105 @@
+name: Recover Unity IL2CPP from APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      drive_file_id:
+        description: "Google Drive file ID for the APK (publicly accessible)"
+        required: true
+        default: "1zLuq6xmDO5K7eopsB42A3Qfv74nTbGOy"
+      architecture:
+        description: "Android native library architecture"
+        required: true
+        type: choice
+        options:
+          - arm64-v8a
+          - armeabi-v7a
+        default: arm64-v8a
+
+permissions:
+  contents: read
+
+jobs:
+  dump-il2cpp:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Download APK from Google Drive
+        shell: pwsh
+        env:
+          DRIVE_FILE_ID: ${{ inputs.drive_file_id }}
+        run: |
+          python -m pip install --upgrade gdown
+          gdown --id "$env:DRIVE_FILE_ID" --output game.apk --fuzzy
+          if (!(Test-Path game.apk) -or (Get-Item game.apk).Length -lt 1000000) {
+            throw "APK download failed. Make sure the Google Drive file is shared as 'Anyone with the link'."
+          }
+          Get-FileHash game.apk -Algorithm SHA256 | Format-List
+
+      - name: Extract IL2CPP binaries and metadata
+        shell: pwsh
+        env:
+          APK_ARCH: ${{ inputs.architecture }}
+        run: |
+          python -m pip install --upgrade apkutils2
+          New-Item -ItemType Directory -Force input, tools, output | Out-Null
+          python -c "import zipfile; z=zipfile.ZipFile('game.apk'); z.extract('lib/$env:APK_ARCH/libil2cpp.so','input'); z.extract('assets/bin/Data/Managed/Metadata/global-metadata.dat','input')"
+          Copy-Item "input/lib/$env:APK_ARCH/libil2cpp.so" "input/libil2cpp.so"
+          Copy-Item "input/assets/bin/Data/Managed/Metadata/global-metadata.dat" "input/global-metadata.dat"
+          if (!(Test-Path input/libil2cpp.so) -or !(Test-Path input/global-metadata.dat)) {
+            throw "Required IL2CPP files were not found in the APK."
+          }
+
+      - name: Download compatible Il2CppDumper CLI
+        shell: pwsh
+        run: |
+          $release = Invoke-RestMethod "https://api.github.com/repos/AndnixSH/Il2CppDumper/releases/tags/3.2.1"
+          $asset = $release.assets | Where-Object { $_.name -match 'CLI' -and $_.name -match '\.zip$' } | Select-Object -First 1
+          if (!$asset) {
+            $asset = $release.assets | Where-Object { $_.name -match '\.zip$' } | Select-Object -First 1
+          }
+          if (!$asset) { throw "Could not find a ZIP release asset for Il2CppDumper 3.2.1." }
+          Invoke-WebRequest $asset.browser_download_url -OutFile tools/il2cppdumper.zip
+          Expand-Archive tools/il2cppdumper.zip tools/il2cppdumper -Force
+          Get-ChildItem tools/il2cppdumper -Recurse | Select-Object FullName
+
+      - name: Run IL2CPP dump
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem tools/il2cppdumper -Recurse -Filter *.exe |
+            Where-Object { $_.Name -match 'Il2CppDumper' } |
+            Select-Object -First 1
+          if (!$exe) { throw "Il2CppDumper executable was not found in the downloaded release." }
+          & $exe.FullName (Resolve-Path input/libil2cpp.so).Path (Resolve-Path input/global-metadata.dat).Path (Join-Path (Get-Location) "output")
+          if ($LASTEXITCODE -ne 0) { throw "Il2CppDumper exited with code $LASTEXITCODE" }
+          Get-ChildItem output -Recurse | Select-Object FullName, Length
+
+      - name: Save recovery notes
+        if: always()
+        shell: pwsh
+        run: |
+          @"
+          # IL2CPP recovery run
+          - APK architecture: ${{ inputs.architecture }}
+          - Tool: AndnixSH/Il2CppDumper 3.2.1
+          - Engine: Unity 6000.3.18f1
+          - Input files: libil2cpp.so + global-metadata.dat
+          - Note: generated DummyDll files restore metadata/types but do not restore original C# method bodies.
+          "@ | Set-Content output/RECOVERY_NOTES.md
+
+      - name: Upload dump results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Les-IL2CPP-Recovery
+          path: output/
+          if-no-files-found: warn
+          retention-days: 30
