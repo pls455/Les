@@ -38,7 +38,39 @@ jobs:
             throw "APK download failed or file is too small."
           }
           Get-FileHash game.apk -Algorithm SHA256 | Format-List
-          New-Item -ItemType Directory -Force output, tools | Out-Null
+          New-Item -ItemType Directory -Force output, tools, input | Out-Null
+          @'
+          import zipfile, io
+          from pathlib import Path
+
+          apk = zipfile.ZipFile("game.apk")
+          names = apk.namelist()
+          nested = next((n for n in names if n.lower().endswith(".apk")), None)
+          if nested:
+              print("Nested APK found:", nested)
+              apk = zipfile.ZipFile(io.BytesIO(apk.read(nested)))
+              names = apk.namelist()
+
+          root = Path("input/game")
+          root.mkdir(parents=True, exist_ok=True)
+          count = 0
+          for info in apk.infolist():
+              target = (root / info.filename).resolve()
+              if root.resolve() not in target.parents and target != root.resolve():
+                  continue
+              if info.is_dir():
+                  target.mkdir(parents=True, exist_ok=True)
+              else:
+                  target.parent.mkdir(parents=True, exist_ok=True)
+                  with apk.open(info) as src, open(target, "wb") as dst:
+                      dst.write(src.read())
+                  count += 1
+          print("Extracted APK files:", count)
+          for p in [root / "assets/bin/Data", root / "assets", root / "lib"]:
+              print("Path", p, "exists:", p.exists())
+          '@ | Set-Content extract_apk.py
+          python extract_apk.py
+          if (!(Test-Path input/game)) { throw "APK extraction failed." }
 
       - name: Download AssetRipper
         shell: pwsh
@@ -86,7 +118,9 @@ jobs:
 
             $apk = (Resolve-Path game.apk).Path
             Write-Host "Loading APK: $apk"
-            $load = Invoke-WebRequest -Method Post -Uri "http://127.0.0.1:$port/LoadFile" -Body @{ Path = $apk } -ContentType 'application/x-www-form-urlencoded' -TimeoutSec 7200
+            $gameFolder = (Resolve-Path input/game).Path
+            Write-Host "Loading extracted Unity game folder: $gameFolder"
+            $load = Invoke-WebRequest -Method Post -Uri "http://127.0.0.1:$port/LoadFolder" -Body @{ Path = $gameFolder } -ContentType 'application/x-www-form-urlencoded' -TimeoutSec 7200
             Write-Host "Load response status: $($load.StatusCode)"
 
             $exportPath = Join-Path (Get-Location) "output/UnityProject"
@@ -106,7 +140,9 @@ jobs:
             if (Test-Path $log) { Get-Content $log -Tail 200 }
             throw "AssetRipper did not produce an exported Unity project."
           }
-          $files | Group-Object Extension | Sort-Object Count -Descending | Select-Object -First 30 Name, Count | Format-Table
+          $files | Select-Object -First 250 FullName, Length | Format-Table -AutoSize
+          Write-Host "AssetRipper log tail:"
+          if (Test-Path $log) { Get-Content $log -Tail 250 }
           @"
           # Asset recovery result
           - Tool: AssetRipper
