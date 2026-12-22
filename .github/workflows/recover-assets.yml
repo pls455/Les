@@ -202,6 +202,25 @@ jobs:
             Write-Warning "Cpp2IL did not produce a complete recovery. Logs are included for diagnosis."
           }
 
+      - name: Decompile recovered Assembly-CSharp to readable C#
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          dotnet tool install ilspycmd --tool-path tools/ilspy
+          $assembly = "output/Cpp2IL/Assembly-CSharp.dll"
+          if (!(Test-Path $assembly)) { throw "Cpp2IL Assembly-CSharp.dll is missing." }
+          $dest = "output/DecompiledCSharp"
+          New-Item -ItemType Directory -Force $dest | Out-Null
+          & tools/ilspy/ilspycmd.exe -p -o $dest $assembly 2>&1 | Tee-Object -FilePath output/ilspy.log
+          $code = $LASTEXITCODE
+          $cs = Get-ChildItem $dest -Recurse -Filter *.cs -File -ErrorAction SilentlyContinue
+          Write-Host "ILSpy exit code: $code"
+          Write-Host "Readable C# file count: $($cs.Count)"
+          $cs | Select-Object -First 120 FullName, Length | Format-Table -AutoSize
+          if ($code -ne 0 -or $cs.Count -eq 0) {
+            Write-Warning "ILSpy could not create readable C# source. Its log is included."
+          }
+
       - name: Upload recovered Unity assets
         if: always()
         uses: actions/upload-artifact@v4
