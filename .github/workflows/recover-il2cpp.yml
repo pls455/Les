@@ -50,9 +50,30 @@ jobs:
           APK_ARCH: ${{ inputs.architecture }}
         run: |
           New-Item -ItemType Directory -Force input, tools, output | Out-Null
-          python -c "import zipfile; z=zipfile.ZipFile('game.apk'); z.extract('lib/$env:APK_ARCH/libil2cpp.so','input'); z.extract('assets/bin/Data/Managed/Metadata/global-metadata.dat','input')"
-          Copy-Item "input/lib/$env:APK_ARCH/libil2cpp.so" "input/libil2cpp.so"
-          Copy-Item "input/assets/bin/Data/Managed/Metadata/global-metadata.dat" "input/global-metadata.dat"
+          @'
+          import zipfile, shutil
+          from pathlib import Path
+
+          apk = zipfile.ZipFile("game.apk")
+          names = apk.namelist()
+          arch = "${{ inputs.architecture }}"
+          lib = next((n for n in names if n.endswith(f"/{arch}/libil2cpp.so") or n == f"lib/{arch}/libil2cpp.so"), None)
+          if lib is None:
+              lib = next((n for n in names if n.endswith("/libil2cpp.so")), None)
+          metadata = next((n for n in names if n.endswith("assets/bin/Data/Managed/Metadata/global-metadata.dat") or n.endswith("/global-metadata.dat")), None)
+          print("IL2CPP library candidate:", lib)
+          print("Metadata candidate:", metadata)
+          if lib is None or metadata is None:
+              print("APK entries (first 120):")
+              print("\\n".join(names[:120]))
+              raise SystemExit("Could not locate libil2cpp.so and global-metadata.dat in the downloaded archive.")
+          Path("input").mkdir(exist_ok=True)
+          apk.extract(lib, "input/extracted")
+          apk.extract(metadata, "input/extracted")
+          shutil.copy2(Path("input/extracted") / lib, "input/libil2cpp.so")
+          shutil.copy2(Path("input/extracted") / metadata, "input/global-metadata.dat")
+          '@ | Set-Content extract_il2cpp.py
+          python extract_il2cpp.py
           if (!(Test-Path input/libil2cpp.so) -or !(Test-Path input/global-metadata.dat)) {
             throw "Required IL2CPP files were not found in the APK."
           }
