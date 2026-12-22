@@ -343,6 +343,53 @@ jobs:
             Write-Warning "ILSpy did not produce C# source files; see output/ilspy.log."
           }
 
+      - name: Decompile Rodroid-recovered IL into readable C#
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $rodroidDllRoot = (Resolve-Path output/Rodroid/Dump0/DummyDll).Path
+          $assembly = Get-ChildItem $rodroidDllRoot -Recurse -Filter Assembly-CSharp.dll -File | Select-Object -First 1
+          if (!$assembly) {
+            Get-ChildItem output/Rodroid/Dump0 -Recurse -File | Select-Object -First 120 FullName
+            throw "Rodroid recovered Assembly-CSharp.dll was not found."
+          }
+
+          $references = $rodroidDllRoot
+          $destination = Join-Path (Get-Location) "output/Decompiled/Rodroid-Assembly-CSharp"
+          New-Item -ItemType Directory -Force $destination | Out-Null
+          $ilspyExe = Get-ChildItem tools/ilspy -Recurse -File | Where-Object { $_.Name -in @('ilspycmd.exe','ilspycmd') } | Select-Object -First 1
+          if (!$ilspyExe) { throw "ILSpy command shim was not found." }
+
+          Write-Host "Decompiling Rodroid recovered DLL: $($assembly.FullName)"
+          & $ilspyExe.FullName --project --nested-directories --ignore-decompilation-errors --referencepath $references --outputdir $destination $assembly.FullName 2>&1 | Tee-Object -FilePath output/rodroid-ilspy.log
+          $ilspyCode = $LASTEXITCODE
+          $sources = Get-ChildItem $destination -Recurse -Filter *.cs -File -ErrorAction SilentlyContinue
+          $projectFile = Get-ChildItem $destination -Filter *.csproj -File -ErrorAction SilentlyContinue
+
+          Write-Host "Rodroid ILSpy exit code: $ilspyCode"
+          Write-Host "Rodroid readable C# files: $($sources.Count)"
+          Write-Host "Rodroid C# project files: $($projectFile.Count)"
+
+          foreach ($name in @("PlayerControl.cs","PlayerHealth.cs","NpcZombie.cs","CarControl.cs","PlayerWeapon.cs")) {
+            $file = Get-ChildItem $destination -Recurse -Filter $name -File -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($file) {
+              $content = Get-Content $file.FullName -Raw
+              $placeholderCount = ([regex]::Matches($content, 'throw null;|NotImplementedException')).Count
+              $logicCount = ([regex]::Matches($content, '\b(if|while|for|switch|return)\b')).Count
+              Write-Host "=== $name ==="
+              Write-Host "Size: $((Get-Item $file.FullName).Length) bytes"
+              Write-Host "Placeholder markers: $placeholderCount"
+              Write-Host "Logic markers: $logicCount"
+              Get-Content $file.FullName -TotalCount 180
+            } else {
+              Write-Warning "$name was not found in the Rodroid ILSpy output."
+            }
+          }
+
+          if ($ilspyCode -ne 0 -or $sources.Count -eq 0) {
+            Write-Warning "ILSpy could not fully convert Rodroid's recovered DLL; preserve logs and DLLs for further analysis."
+          }
+
       - name: Upload recovered Unity assets
         if: always()
         uses: actions/upload-artifact@v4
