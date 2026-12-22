@@ -30,6 +30,17 @@ Rodroid's own log reports **5,747 recovered Assembly-CSharp method bodies** and 
 
 Key gameplay classes found in the export include `PlayerControl`, `PlayerHealth`, `NpcZombie`, `PlayerWeapon`, `CarControl`, `DownloadMaps`, `MapCrypto` and `CustomNetworkManager`.
 
+## OBB recovery findings
+
+A separate OBB workflow completed successfully (run [51140145395](https://github.com/pls455/Les/actions/runs/51140145395)). AssetRipper returned HTTP 200 for the raw OBB and each extracted Unity data/resource candidate, and the exported output contains **17,006 files**.
+
+- The export inventory contains **20 scene files**, but they are two copies of the same ten scene names: `level1.unity` through `level10.unity`. One set came from importing the raw OBB and the other from importing `data.unity3d`; these are not 20 distinct scenes.
+- The OBB export also contains 2,272 PNGs, 2,172 .asset files, 1,512 materials, 998 OGG audio files, 626 prefabs, 480 animations and additional Unity asset types.
+- The quick model counter found zero standalone FBX/OBJ/GLTF/GLB/BLEND files. This does **not** mean there are no 3D models: Unity models may be represented as .asset files and embedded serialized assets.
+- The OBB scenes are named `level1`–`level10`, while the APK Build Settings reference `MenuNew`, `City`, `Garage`, `RagdollParty`, `TrainFacility`, `ZombieSurvival`, `NewTerrainRamps`, `Island`, `CarSoccer` and `LACEditor`. No one-to-one mapping has been established yet. These level scenes may be downloadable game maps or separately loaded content, so they must be inspected before being renamed or wired into Build Settings.
+
+OBB artifact: [Les-OBB-Assets-Recovery](https://github.com/pls455/Les/actions/runs/51140145395/artifacts/17579574845) (about 3.95 GB; retention through 2027-01-21).
+
 ## Main blockers
 
 1. Most original scenes and their serialized object references are not present in the APK export. The scene list in build settings does not mean those scenes were recovered.
@@ -43,7 +54,7 @@ Key gameplay classes found in the export include `PlayerControl`, `PlayerHealth`
 2. Open `UnityProject/ExportedProject/` in Unity **6000.3.18f1** and capture the complete Console output.
 3. Resolve missing packages and compile errors without overwriting the raw recovered source.
 4. Compare Rodroid and AssetRipper versions of the gameplay scripts, keeping Rodroid output as a separate recovery branch.
-5. Recover missing scene/map content from the OBB, AssetBundles, StreamingAssets or other original distribution files.
+5. Inspect the ten unique OBB level scenes and their serialized references; determine whether they correspond to missing build scenes or are separately loaded maps. Merge OBB assets only after GUID/path collision checks.
 6. Reconstruct missing scene links and validate the first menu-to-gameplay flow before attempting an Android build.
 
 ## Current status
@@ -54,5 +65,5 @@ Key gameplay classes found in the export include `PlayerControl`, `PlayerHealth`
 - [x] Rodroid method-body recovery completed.
 - [x] Readable C# exports generated.
 - [ ] Unity Editor import and compile validation.
-- [ ] Missing scene and map recovery.
+- [x] OBB extraction and AssetRipper export completed (17,006 files; ten unique level scenes).\n- [ ] Identify/map OBB level scenes to the APK build scenes and safely merge their dependencies.
 - [ ] Playable Android build.
